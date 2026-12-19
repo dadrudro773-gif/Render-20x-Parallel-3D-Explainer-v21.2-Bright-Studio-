@@ -55,16 +55,15 @@ jobs:
             fi
           fi
 
-      - name: Setup Node.js 20 & Python 3
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
-      - name: Install system deps (FFmpeg, Chromium libs, Pillow, NumPy)
+      - name: Install system deps (Ubuntu 24.04 compatible) & Node packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2 fonts-dejavu-core
-          python3 -m pip install --upgrade pip pillow numpy
+          sudo apt-get install -y ffmpeg fonts-dejavu-core python3-pil python3-numpy
           npm install
 
       - name: Render 15s Pre-Flight Preview (3 Hero Shots)
@@ -110,15 +109,15 @@ jobs:
             fi
           fi
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
-      - name: Install Chromium WebGL deps & Node packages
+      - name: Install FFmpeg & Node packages (Ubuntu 24.04 compatible)
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2
+          sudo apt-get install -y ffmpeg
           npm install
 
       - name: Render Chunk ${{ matrix.chunk }} / 20
@@ -173,11 +172,10 @@ jobs:
           gh run download "${{ inputs.stitch_run_id }}" --pattern "chunk-*" --dir chunks_dl
           find chunks_dl -name "chunk_*.mp4" -exec mv {} chunks/ \;
 
-      - name: Install FFmpeg, Pillow & NumPy
+      - name: Install FFmpeg, Pillow & NumPy (Ubuntu 24.04 compatible)
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core
-          python3 -m pip install --upgrade pip pillow numpy
+          sudo apt-get install -y ffmpeg fonts-dejavu-core python3-pil python3-numpy
 
       - name: Stitch 20 Chunks + Single-Track HUD + Live SFX (-14 LUFS) + 8-Gate QA
         run: python3 src/composite_and_master.py --mode full_video --chunks-dir chunks --out-dir final
