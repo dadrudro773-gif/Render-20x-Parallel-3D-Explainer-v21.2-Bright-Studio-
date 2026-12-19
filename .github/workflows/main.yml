@@ -1,0 +1,193 @@
+name: Render 20x Parallel 3D Explainer (v21.2 Bright Studio)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Render mode (test_15s = 2-min pre-flight check, full_video = 20x parallel full 8:36 MP4, stitch_only = re-stitch existing chunks)'
+        required: true
+        default: 'test_15s'
+        type: choice
+        options:
+          - test_15s
+          - full_video
+          - stitch_only
+      scale:
+        description: '3D render scale (0.75 = fast 720p->1080p Lanczos, 1.0 = native 1080p)'
+        required: true
+        default: '0.75'
+        type: choice
+        options:
+          - '0.75'
+          - '1.0'
+      stitch_run_id:
+        description: 'Optional GitHub Actions Run ID to download chunks from (only needed for stitch_only mode)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  # =========================================================================
+  # JOB 1: PRE-FLIGHT 15s TEST MODE (~2 minutes)
+  # =========================================================================
+  test_15s_render:
+    if: ${{ inputs.mode == 'test_15s' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Auto-Unzip studio bundle (mobile-upload friendly)
+        run: |
+          if [ ! -f src/shot_plan.json ]; then
+            ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1)
+            if [ -n "$ZIP_FILE" ]; then
+              echo "Auto-unzipping $ZIP_FILE..."
+              unzip -o "$ZIP_FILE" -d .
+            else
+              echo "ERROR: Neither src/shot_plan.json nor a studio .zip was found!"
+              exit 1
+            fi
+          fi
+
+      - name: Setup Node.js 20 & Python 3
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install system deps (FFmpeg, Chromium libs, Pillow, NumPy)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2 fonts-dejavu-core
+          python3 -m pip install --upgrade pip pillow numpy
+          npm install
+
+      - name: Render 15s Pre-Flight Preview (3 Hero Shots)
+        run: node src/render_chunk.mjs --mode test_15s --scale "${{ inputs.scale }}" --out-dir chunks
+
+      - name: Composite Single-Track HUD, Live SFX Demos, -14 LUFS & 8-Gate QA
+        run: python3 src/composite_and_master.py --mode test_15s --chunks-dir chunks --out-dir final
+
+      - name: Upload 15s Preview MP4 & QA Contact Sheet
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-15s-preview-and-qa
+          path: |
+            final/test_15s_preview.mp4
+            final/QA_Test_15s_Contact_Sheet.png
+            final/QA_Test_15s_Report.json
+          retention-days: 14
+
+  # =========================================================================
+  # JOB 2: 20x PARALLEL FULL VIDEO CHUNK RENDERERS (6-15 minutes wall-clock)
+  # =========================================================================
+  render_chunks:
+    if: ${{ inputs.mode == 'full_video' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Auto-Unzip studio bundle (mobile-upload friendly)
+        run: |
+          if [ ! -f src/shot_plan.json ]; then
+            ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1)
+            if [ -n "$ZIP_FILE" ]; then
+              unzip -o "$ZIP_FILE" -d .
+            else
+              echo "ERROR: Studio .zip not found!"
+              exit 1
+            fi
+          fi
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Chromium WebGL deps & Node packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2
+          npm install
+
+      - name: Render Chunk ${{ matrix.chunk }} / 20
+        run: node src/render_chunk.mjs --mode full_video --chunk "${{ matrix.chunk }}" --total-chunks 20 --scale "${{ inputs.scale }}" --out-dir chunks
+
+      - name: Upload Rendered Chunk ${{ matrix.chunk }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ matrix.chunk }}
+          path: chunks/chunk_*.mp4
+          retention-days: 7
+
+  # =========================================================================
+  # JOB 3: STITCH, SINGLE-TRACK HUD, LIVE SFX MASTER (-14 LUFS) & 8-GATE QA
+  # =========================================================================
+  stitch_and_master:
+    needs: [render_chunks]
+    if: ${{ always() && (inputs.mode == 'stitch_only' || (inputs.mode == 'full_video' && needs.render_chunks.result == 'success')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Auto-Unzip studio bundle (mobile-upload friendly)
+        run: |
+          if [ ! -f src/shot_plan.json ]; then
+            ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1)
+            if [ -n "$ZIP_FILE" ]; then
+              unzip -o "$ZIP_FILE" -d .
+            fi
+          fi
+
+      - name: Download all 20 rendered chunks (full_video mode)
+        if: ${{ inputs.mode == 'full_video' }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: chunk-*
+          merge-multiple: true
+          path: chunks
+
+      - name: Download chunks from previous run (stitch_only recovery mode)
+        if: ${{ inputs.mode == 'stitch_only' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p chunks
+          if [ -z "${{ inputs.stitch_run_id }}" ]; then
+            echo "ERROR: Provide stitch_run_id when using stitch_only mode."
+            exit 1
+          fi
+          gh run download "${{ inputs.stitch_run_id }}" --pattern "chunk-*" --dir chunks_dl
+          find chunks_dl -name "chunk_*.mp4" -exec mv {} chunks/ \;
+
+      - name: Install FFmpeg, Pillow & NumPy
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          python3 -m pip install --upgrade pip pillow numpy
+
+      - name: Stitch 20 Chunks + Single-Track HUD + Live SFX (-14 LUFS) + 8-Gate QA
+        run: python3 src/composite_and_master.py --mode full_video --chunks-dir chunks --out-dir final
+
+      - name: Upload Final 1080p Master MP4 & 8-Gate QA Contact Sheet
+        uses: actions/upload-artifact@v4
+        with:
+          name: final-1080p-master-and-qa
+          path: |
+            final/How_Noise_Canceling_Headphones_Work_1080p.mp4
+            final/QA_Contact_Sheet.png
+            final/QA_Report.json
+          retention-days: 30
